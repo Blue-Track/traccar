@@ -9,7 +9,7 @@ info:
   license:
     name: Apache 2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
-  version: '6.17.0'
+  version: '6.18.0'
 servers:
   - url: https://demo.traccar.org/api
     description: Demo Server 1
@@ -57,6 +57,8 @@ tags:
     description: Reports generation
   - name: Notifications
     description: User notifications management
+  - name: Points
+    description: Points of interest management
   - name: Geofences
     description: Geofence management
   - name: Commands
@@ -775,7 +777,64 @@ paths:
         '404':
           description: Device not found
           content: {}
+  /devices/{id}/icon:
+    post:
+      operationId: postDevicesIdIcon
+      summary: Upload Device icon
+      tags:
+        - Devices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          image/*:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: OK
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: icon.png
+        '400':
+          description: Invalid image type or size
+          content: {}
+        '404':
+          description: Device not found
+          content: {}
   /share/device:
+    get:
+      operationId: getShareDevice
+      summary: Fetch a link for an existing device share
+      tags:
+        - Share
+      parameters:
+        - name: deviceId
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Existing share with a newly generated token and its original expiration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLink'
+        '403':
+          description: Sharing is disabled or temporary user
+          content: {}
+        '404':
+          description: Share not found
+          content: {}
     post:
       operationId: postShareDevice
       summary: Share device location
@@ -800,14 +859,37 @@ paths:
         '200':
           description: OK
           content:
-            text/plain:
+            application/json:
               schema:
-                type: string
-              example: eyJhbGciOi...
+                $ref: '#/components/schemas/ShareLink'
         '403':
           description: Sharing is disabled or temporary user
           content: {}
   /share/group:
+    get:
+      operationId: getShareGroup
+      summary: Fetch a link for an existing group share
+      tags:
+        - Share
+      parameters:
+        - name: groupId
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Existing share with a newly generated token and its original expiration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLink'
+        '403':
+          description: Sharing is disabled or temporary user
+          content: {}
+        '404':
+          description: Share not found
+          content: {}
     post:
       operationId: postShareGroup
       summary: Share group devices
@@ -832,12 +914,55 @@ paths:
         '200':
           description: OK
           content:
-            text/plain:
+            application/json:
               schema:
-                type: string
-              example: eyJhbGciOi...
+                $ref: '#/components/schemas/ShareLink'
         '403':
           description: Sharing is disabled or temporary user
+          content: {}
+  /share/device/{id}:
+    delete:
+      operationId: deleteShareDevice
+      summary: Delete an existing device share
+      tags:
+        - Share
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: No Content
+          content: {}
+        '403':
+          description: Sharing is disabled or temporary user
+          content: {}
+        '404':
+          description: Share not found
+          content: {}
+  /share/group/{id}:
+    delete:
+      operationId: deleteShareGroup
+      summary: Delete an existing group share
+      tags:
+        - Share
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: No Content
+          content: {}
+        '403':
+          description: Sharing is disabled or temporary user
+          content: {}
+        '404':
+          description: Share not found
           content: {}
   /groups:
     get:
@@ -1143,7 +1268,9 @@ paths:
         API](https://www.traccar.org/traccar-api/) instead of periodically
         polling positions endpoint. Without any params, it returns a list of
         last known positions for all the user's Devices. _from_ and _to_ fields
-        are not required with _id_.
+        are not required with _id_. Historical queries with _from_ and _to_ can
+        return a large number of results; use _limit_ to control the response
+        size.
       x-mcp: true
       tags:
         - Positions
@@ -1172,6 +1299,19 @@ paths:
           description: >-
             To fetch one or more positions. Multiple params can be passed like
             `id=31&id=42`
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          description: >-
+            Maximum number of positions to return. If not specified, the server
+            configuration limit applies.
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          description: >-
+            Offset for pagination. Only applies to date-range queries. Default is 0.
           schema:
             type: integer
       responses:
@@ -1249,6 +1389,29 @@ paths:
         '404':
           description: Not found
           content: {}
+  /positions/{id}/business:
+    put:
+      operationId: updatePositionBusiness
+      summary: Update a Position's business status
+      description: Trip reports use the business status of the starting position.
+      tags:
+        - Positions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: business
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '204':
+          description: No Content
+        '403':
+          description: Forbidden
   /positions/kml:
     get:
       operationId: getPositionsKml
@@ -1450,7 +1613,38 @@ paths:
         '401':
           description: Unauthorized
           content: {}
+  /server/file:
+    get:
+      operationId: getServerFiles
+      summary: List server files (administrator only)
+      tags:
+        - Server
+      responses:
+        '200':
+          description: Files sorted by name, excluding directories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
   /server/file/{path}:
+    delete:
+      operationId: deleteServerFilePath
+      summary: Delete a server file (administrator only)
+      tags:
+        - Server
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: File deleted
+        '400':
+          description: Invalid file path
     post:
       operationId: postServerFilePath
       summary: Upload a server file
@@ -2121,6 +2315,166 @@ paths:
         '400':
           description: Could happen if sending has failed
           content: {}
+  /points:
+    get:
+      operationId: getPoints
+      summary: Fetch a list of points of interest
+      description: Without params, it returns a list of points of interest the user has access to
+      x-mcp: true
+      tags:
+        - Points
+      parameters:
+        - name: all
+          in: query
+          description: Can only be used by admins or managers to fetch all entities
+          schema:
+            type: boolean
+        - name: userId
+          in: query
+          description: Standard users can use this only with their own _userId_
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          description: Limit the number of returned results
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          description: Offset for pagination
+          schema:
+            type: integer
+        - name: keyword
+          in: query
+          description: Search keyword filter
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Point'
+        '401':
+          description: Unauthorized
+          content: {}
+    post:
+      operationId: postPoints
+      summary: Create a point of interest
+      tags:
+        - Points
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Point'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Point'
+        '401':
+          description: Unauthorized
+          content: {}
+        '400':
+          description: Bad request
+          content: {}
+  /points/kml:
+    get:
+      operationId: getPointsKml
+      summary: Fetch points of interest as a KML layer
+      description: Returns points linked to the current user, with names, descriptions, and coordinates. Placemark IDs use the format point-{id}.
+      tags:
+        - Points
+      responses:
+        '200':
+          description: OK
+          content:
+            application/vnd.google-earth.kml+xml:
+              schema:
+                type: string
+        '401':
+          description: Unauthorized
+          content: {}
+  /points/{id}:
+    get:
+      operationId: getPointsId
+      summary: Fetch a point of interest
+      tags:
+        - Points
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Point'
+        '401':
+          description: Unauthorized
+          content: {}
+        '404':
+          description: Not found
+          content: {}
+    put:
+      operationId: putPointsId
+      summary: Update a point of interest
+      tags:
+        - Points
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Point'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Point'
+        '401':
+          description: Unauthorized
+          content: {}
+        '400':
+          description: Bad request
+          content: {}
+    delete:
+      operationId: deletePointsId
+      summary: Delete a point of interest
+      tags:
+        - Points
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: No Content
+          content: {}
+        '401':
+          description: Unauthorized
+          content: {}
   /geofences:
     get:
       operationId: getGeofences
@@ -2363,8 +2717,10 @@ paths:
       summary: >-
         Fetch a list of Positions within the time period for the Devices or
         Groups
-      description: At least one _deviceId_ or one _groupId_ must be passed
-      x-mcp: true
+      deprecated: true
+      description: >-
+        Deprecated. Use _/positions_ with _deviceId_, _from_, _to_, and _limit_
+        instead. At least one _deviceId_ or one _groupId_ must be passed.
       tags:
         - Reports
       parameters:
@@ -3822,6 +4178,14 @@ paths:
           content: {}
 components:
   schemas:
+    ShareLink:
+      type: object
+      properties:
+        token:
+          type: string
+        expiration:
+          type: string
+          format: date-time
     Position:
       type: object
       properties:
@@ -4145,6 +4509,10 @@ components:
           description: >-
             Group id, can be first parameter or second only in combination with
             userId
+        pointId:
+          type: integer
+          format: int64
+          description: Point of interest id, can be second parameter only in combination with userId
         geofenceId:
           type: integer
           format: int64
@@ -4187,6 +4555,32 @@ components:
         type:
           type: string
           description: Command type identifier
+    Point:
+      type: object
+      description: A point of interest at a geographic location
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Unique point of interest identifier
+        name:
+          type: string
+          description: Point of interest display name
+        description:
+          type: string
+          description: Details about the point of interest
+        latitude:
+          type: number
+          format: double
+          description: Latitude in degrees
+        longitude:
+          type: number
+          format: double
+          description: Longitude in degrees
+        attributes:
+          type: object
+          properties: {}
+          description: Custom point of interest attributes
     Geofence:
       type: object
       properties:

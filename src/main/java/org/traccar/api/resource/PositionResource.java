@@ -22,6 +22,7 @@ import org.traccar.helper.model.PositionUtil;
 import org.traccar.model.Device;
 import org.traccar.model.Geofence;
 import org.traccar.model.Position;
+import org.traccar.model.User;
 import org.traccar.model.UserRestrictions;
 import org.traccar.reports.CsvExportProvider;
 import org.traccar.reports.GpxExportProvider;
@@ -35,6 +36,7 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -73,7 +75,8 @@ public class PositionResource extends BaseResource {
     @GET
     public Stream<Position> getJson(
             @QueryParam("deviceId") long deviceId, @QueryParam("id") List<Long> positionIds,
-            @QueryParam("geofenceId") long geofenceId, @QueryParam("from") Date from, @QueryParam("to") Date to)
+            @QueryParam("geofenceId") long geofenceId, @QueryParam("from") Date from, @QueryParam("to") Date to,
+            @QueryParam("limit") int limit, @QueryParam("offset") int offset)
             throws StorageException {
         if (!positionIds.isEmpty()) {
             permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
@@ -91,18 +94,40 @@ public class PositionResource extends BaseResource {
                 permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
 
                 Geofence geofence = geofenceId == 0 ? null : storage.getObject(Geofence.class, new Request(
-                        new Columns.All(), new Condition.Equals("id", geofenceId)));
+                        new Columns.All(), new Condition.And(
+                                new Condition.Equals("id", geofenceId),
+                                new Condition.Permission(User.class, getUserId(), Geofence.class))));
 
                 return PositionUtil.getPositionsStream(
-                        storage, deviceId, from, to, config.getInteger(Keys.REPORT_MAX_POSITIONS))
+                        storage, deviceId, from, to,
+                        limit > 0 ? limit : config.getInteger(Keys.REPORT_MAX_POSITIONS), offset)
                         .filter(position -> geofence == null || geofence.containsPosition(position));
             } else {
-                return storage.getObjectsStream(Position.class, new Request(
-                        new Columns.All(), new Condition.LatestPositions(deviceId)));
+                return Stream.ofNullable(PositionUtil.getLatestPosition(storage, deviceId));
             }
         } else {
             return PositionUtil.getLatestPositions(storage, getUserId()).stream();
         }
+    }
+
+    @Path("{id}/business")
+    @PUT
+    public Response updateBusiness(
+            @PathParam("id") long positionId, @QueryParam("business") boolean business) throws StorageException {
+        permissionsService.checkRestriction(getUserId(), UserRestrictions::getReadonly);
+
+        Position position = storage.getObject(Position.class, new Request(
+                new Columns.All(), new Condition.Equals("id", positionId)));
+        permissionsService.checkPermission(Device.class, getUserId(), position.getDeviceId());
+
+        if (business) {
+            position.set(Position.KEY_BUSINESS, true);
+        } else {
+            position.getAttributes().remove(Position.KEY_BUSINESS);
+        }
+        storage.updateObject(position, new Request(
+                new Columns.Include("attributes"), new Condition.Equals("id", positionId)));
+        return Response.noContent().build();
     }
 
     @Path("{id}")
@@ -150,11 +175,11 @@ public class PositionResource extends BaseResource {
                 if (extension.equals("kmz")) {
                     try (ZipOutputStream zipStream = new ZipOutputStream(output)) {
                         zipStream.putNextEntry(new ZipEntry("doc.kml"));
-                        kmlExportProvider.generate(zipStream, deviceId, geofenceId, from, to);
+                        kmlExportProvider.generate(zipStream, getUserId(), deviceId, geofenceId, from, to);
                         zipStream.closeEntry();
                     }
                 } else {
-                    kmlExportProvider.generate(output, deviceId, geofenceId, from, to);
+                    kmlExportProvider.generate(output, getUserId(), deviceId, geofenceId, from, to);
                 }
             } catch (XMLStreamException | StorageException e) {
                 throw new WebApplicationException(e);
@@ -196,7 +221,7 @@ public class PositionResource extends BaseResource {
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
         StreamingOutput stream = output -> {
             try {
-                gpxExportProvider.generate(output, deviceId, geofenceId, from, to);
+                gpxExportProvider.generate(output, getUserId(), deviceId, geofenceId, from, to);
             } catch (XMLStreamException | StorageException e) {
                 throw new WebApplicationException(e);
             }

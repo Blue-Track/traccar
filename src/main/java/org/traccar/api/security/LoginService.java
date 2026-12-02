@@ -18,6 +18,7 @@ package org.traccar.api.security;
 import com.google.inject.Provider;
 import com.warrenstrange.googleauth.GoogleAuthenticator;
 import org.traccar.api.signature.TokenManager;
+import org.traccar.api.signature.TokenPurpose;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.database.LdapProvider;
@@ -85,7 +86,11 @@ public class LoginService {
                     User user = permissionsServiceProvider.get().getUser(userId);
                     if (user != null) {
                         checkUserEnabled(user);
-                        return new LoginResult(user, expiration);
+                        Long tokenId = (Long) session.getAttribute(SessionHelper.TOKEN_ID_KEY);
+                        if (tokenId != null) {
+                            tokenManager.checkRevoked(tokenId);
+                        }
+                        return new LoginResult(user, expiration, tokenId);
                     }
                 }
             }
@@ -111,13 +116,13 @@ public class LoginService {
         if (serviceAccountToken != null && serviceAccountToken.equals(token)) {
             return new LoginResult(new ServiceAccountUser());
         }
-        TokenManager.TokenData tokenData = tokenManager.verifyToken(token);
+        TokenManager.TokenData tokenData = tokenManager.verifyToken(token, TokenPurpose.ACCESS);
         User user = storage.getObject(User.class, new Request(
                 new Columns.All(), new Condition.Equals("id", tokenData.getUserId())));
         if (user != null) {
             checkUserEnabled(user);
         }
-        return new LoginResult(user, tokenData.getExpiration());
+        return new LoginResult(user, tokenData.getExpiration(), tokenData.getId());
     }
 
     public LoginResult login(String email, String password, Integer code) throws StorageException {
@@ -127,10 +132,11 @@ public class LoginService {
 
         email = email.trim().toLowerCase(Locale.ROOT);
         User user = storage.getObject(User.class, new Request(
-                new Columns.All(),
-                new Condition.Or(
-                        new Condition.Equals("LOWER(email)", email),
-                        new Condition.Equals("LOWER(login)", email))));
+                new Columns.All(), new Condition.Equals("email", email)));
+        if (user == null) {
+            user = storage.getObject(User.class, new Request(
+                    new Columns.All(), new Condition.Equals("login", email)));
+        }
         if (user != null) {
             if (ldapProvider != null && user.getLogin() != null && ldapProvider.login(user.getLogin(), password)
                     || !forceLdap && user.isPasswordValid(password)) {
@@ -153,7 +159,7 @@ public class LoginService {
 
         User user = storage.getObject(User.class, new Request(
                 new Columns.All(),
-                new Condition.Equals("LOWER(email)", email.toLowerCase(Locale.ROOT))));
+                new Condition.Equals("email", email.toLowerCase(Locale.ROOT))));
 
         if (user == null) {
 

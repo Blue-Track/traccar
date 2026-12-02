@@ -712,6 +712,9 @@ public class Jt808ProtocolDecoder extends BaseProtocolDecoder {
         if ("G1C Pro".equals(model)) {
             position.set(Position.KEY_MOTION, BitUtil.check(status, 4));
         }
+        if ("MV710G".equals(model)) {
+            position.set(Position.KEY_ARMED, BitUtil.check(status, 6));
+        }
         position.set(Position.KEY_BLOCKED, BitUtil.check(status, 10));
         if ("MV810G".equals(model) || "MV710G".equals(model)) {
             position.set(Position.KEY_DOOR, BitUtil.check(status, 16));
@@ -1029,9 +1032,13 @@ public class Jt808ProtocolDecoder extends BaseProtocolDecoder {
                     }
                     break;
                 case 0xE3:
-                    buf.readUnsignedByte(); // reserved
-                    position.set(Position.KEY_BATTERY_LEVEL, buf.readUnsignedByte());
-                    position.set(Position.KEY_BATTERY, buf.readUnsignedShort() / 100.0);
+                    if (length >= 4) {
+                        buf.readUnsignedByte(); // reserved
+                        position.set(Position.KEY_BATTERY_LEVEL, buf.readUnsignedByte());
+                        position.set(Position.KEY_BATTERY, buf.readUnsignedShort() / 100.0);
+                    } else if (length == 1 && buf.readUnsignedByte() == 1) {
+                        position.addAlarm(Position.ALARM_LOW_BATTERY);
+                    }
                     break;
                 case 0xE4:
                     if (buf.readUnsignedByte() == 0) {
@@ -1369,10 +1376,12 @@ public class Jt808ProtocolDecoder extends BaseProtocolDecoder {
                     break;
                 case 0xEC:
                 case 0xF4:
-                    while (buf.readerIndex() < endIndex) {
-                        String mac = ByteBufUtil.hexDump(buf.readSlice(6)).replaceAll("(..)", "$1:");
-                        network.addWifiAccessPoint(WifiAccessPoint.from(
-                                mac.substring(0, mac.length() - 1), buf.readByte()));
+                    if (length % 7 == 0) {
+                        while (buf.readerIndex() < endIndex) {
+                            String mac = ByteBufUtil.hexDump(buf.readSlice(6)).replaceAll("(..)", "$1:");
+                            network.addWifiAccessPoint(WifiAccessPoint.from(
+                                    mac.substring(0, mac.length() - 1), buf.readByte()));
+                        }
                     }
                     break;
                 case 0xF5:
@@ -1525,7 +1534,7 @@ public class Jt808ProtocolDecoder extends BaseProtocolDecoder {
         Position position = new Position(getProtocolName());
         position.setDeviceId(deviceSession.getDeviceId());
 
-        Jt600ProtocolDecoder.decodeBinaryLocation(buf, position);
+        Jt600ProtocolDecoder.decodeBinaryLocation(buf, position, 0);
         position.setValid(type != MSG_LOCATION_REPORT_BLIND);
 
         position.set(Position.KEY_RSSI, buf.readUnsignedByte());
@@ -1660,7 +1669,20 @@ public class Jt808ProtocolDecoder extends BaseProtocolDecoder {
 
         int type = buf.readUnsignedByte();
 
-        if (type == 0x40) {
+        if (type == 0x01 || type == 0x04) {
+
+            int length = buf.readableBytes() - 2;
+            if (BufferUtil.isPrintable(buf, length)) {
+                Position position = new Position(getProtocolName());
+                position.setDeviceId(deviceSession.getDeviceId());
+
+                getLastLocation(position, null);
+                position.set(Position.KEY_RESULT, buf.readCharSequence(length, StandardCharsets.US_ASCII).toString());
+
+                return position;
+            }
+
+        } else if (type == 0x40) {
 
             Position position = new Position(getProtocolName());
             position.setDeviceId(deviceSession.getDeviceId());

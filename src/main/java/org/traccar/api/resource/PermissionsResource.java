@@ -17,13 +17,13 @@
 package org.traccar.api.resource;
 
 import org.traccar.api.BaseResource;
+import org.traccar.broadcast.BroadcastService;
 import org.traccar.helper.LogAction;
 import org.traccar.model.BaseModel;
 import org.traccar.model.Device;
 import org.traccar.model.LinkedDevice;
 import org.traccar.model.Permission;
 import org.traccar.model.UserRestrictions;
-import org.traccar.session.cache.CacheManager;
 import org.traccar.storage.StorageException;
 
 import jakarta.inject.Inject;
@@ -52,7 +52,7 @@ import java.util.Set;
 public class PermissionsResource extends BaseResource {
 
     @Inject
-    private CacheManager cacheManager;
+    private BroadcastService broadcastService;
 
     @Inject
     private LogAction actionLogger;
@@ -78,7 +78,7 @@ public class PermissionsResource extends BaseResource {
     }
 
     private void checkDeviceHierarchy(long deviceId, long linkedDeviceId) throws StorageException {
-        var links = storage.getPermissions(Device.class, LinkedDevice.class);
+        var links = storage.getPermissions(List.of(new Permission(Device.class, 0, LinkedDevice.class, 0)));
         var pending = new ArrayDeque<Long>();
         var visited = new HashSet<Long>();
         pending.add(linkedDeviceId);
@@ -104,7 +104,7 @@ public class PermissionsResource extends BaseResource {
         long ownerId = Long.parseLong(owner[1]);
         Class<? extends BaseModel> propertyClass = Permission.getKeyClass(property[0]);
         long propertyId = Long.parseLong(property[1]);
-        return storage.getPermissions(ownerClass, ownerId, propertyClass, propertyId);
+        return storage.getPermissions(List.of(new Permission(ownerClass, ownerId, propertyClass, propertyId)));
     }
 
     @Path("bulk")
@@ -120,7 +120,7 @@ public class PermissionsResource extends BaseResource {
                 checkDeviceHierarchy(permission.getOwnerId(), permission.getPropertyId());
             }
             storage.addPermission(permission);
-            cacheManager.invalidatePermission(
+            broadcastService.invalidatePermission(
                     true,
                     permission.getOwnerClass(), permission.getOwnerId(),
                     permission.getPropertyClass(), permission.getPropertyId(),
@@ -146,7 +146,7 @@ public class PermissionsResource extends BaseResource {
             Permission permission = new Permission(entity);
             checkPermission(permission);
             storage.removePermission(permission);
-            cacheManager.invalidatePermission(
+            broadcastService.invalidatePermission(
                     true,
                     permission.getOwnerClass(), permission.getOwnerId(),
                     permission.getPropertyClass(), permission.getPropertyId(),

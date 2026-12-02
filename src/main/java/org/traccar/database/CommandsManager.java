@@ -84,8 +84,7 @@ public class CommandsManager implements BroadcastInterface {
             command.set(Command.KEY_DATA, data.replace("{uniqueId}", device.getUniqueId()));
         }
         Position position = storage.getObject(Position.class, new Request(
-                new Columns.All(),
-                new Condition.And(
+                new Columns.All(), new Condition.And(
                         new Condition.Equals("deviceId", deviceId),
                         new Condition.Equals("id", device.getPositionId()))));
         BaseProtocol protocol = position != null ? serverManager.getProtocol(position.getProtocol()) : null;
@@ -161,19 +160,18 @@ public class CommandsManager implements BroadcastInterface {
     }
 
     public void updateNotificationToken(long deviceId, String token) {
-        var key = new Object();
         try {
-            cacheManager.addDevice(deviceId, key);
-            Device device = cacheManager.getObject(Device.class, deviceId);
-            device.set("notificationTokens", token);
-            storage.updateObject(device, new Request(
-                    new Columns.Include("attributes"),
-                    new Condition.Equals("id", deviceId)));
-            cacheManager.invalidateObject(true, Device.class, deviceId, ObjectOperation.UPDATE);
+            cacheManager.withDevice(deviceId, () -> {
+                Device device = cacheManager.getObject(Device.class, deviceId);
+                device.set("notificationTokens", token);
+                storage.updateObject(device, new Request(
+                        new Columns.Include("attributes"),
+                        new Condition.Equals("id", deviceId)));
+                cacheManager.invalidateObject(true, Device.class, deviceId, ObjectOperation.UPDATE);
+                return null;
+            });
         } catch (Exception e) {
             throw new RuntimeException(e);
-        } finally {
-            cacheManager.removeDevice(deviceId, key);
         }
     }
 

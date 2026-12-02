@@ -20,8 +20,10 @@ import org.traccar.api.BaseResource;
 import org.traccar.api.security.OidcSessionManager;
 import org.traccar.api.security.OidcSessionManager.AuthorizationCode;
 import org.traccar.api.signature.TokenManager;
+import org.traccar.api.signature.TokenPurpose;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
+import org.traccar.helper.DataConverter;
 import org.traccar.model.User;
 import org.traccar.storage.StorageException;
 
@@ -44,7 +46,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -114,7 +115,7 @@ public class OidcResource extends BaseResource {
             throws StorageException, IOException, GeneralSecurityException, JOSEException {
 
         if (authorization != null && authorization.startsWith("Basic ")) {
-            String[] credentials = new String(Base64.getDecoder().decode(
+            String[] credentials = new String(DataConverter.parseBase64(
                     authorization.substring("Basic ".length())), StandardCharsets.UTF_8).split(":");
             clientId = credentials[0];
             clientSecret = credentials[1];
@@ -133,7 +134,7 @@ public class OidcResource extends BaseResource {
             throw new WebApplicationException(Response.Status.UNAUTHORIZED);
         }
 
-        String token = tokenManager.generateToken(authCode.userId());
+        String token = tokenManager.generateToken(authCode.userId(), null, TokenPurpose.ACCESS);
         TokenManager.TokenData tokenData = tokenManager.decodeToken(token);
         long expiresIn = Math.max(0, (tokenData.getExpiration().getTime() - System.currentTimeMillis()) / 1000);
         Set<String> scopes = sessionManager.parseScopes(authCode.scope());

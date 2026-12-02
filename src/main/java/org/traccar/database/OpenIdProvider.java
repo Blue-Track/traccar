@@ -60,6 +60,9 @@ import java.security.GeneralSecurityException;
 import java.util.List;
 
 public class OpenIdProvider {
+
+    private static final String STATE_KEY = "openidState";
+
     private final Boolean force;
     private final ClientID clientId;
     private final ClientAuthentication clientAuth;
@@ -107,14 +110,16 @@ public class OpenIdProvider {
         groupsClaimName = config.getString(Keys.OPENID_GROUPS_CLAIM_NAME);
     }
 
-    public URI createAuthUri() {
+    public URI createAuthUri(HttpServletRequest request) {
+        State state = new State();
+        request.getSession().setAttribute(STATE_KEY, state.getValue());
         Scope scope = new Scope("openid", "profile", "email");
         if (adminGroup != null) {
             scope.add(groupsClaimName);
         }
         return new AuthenticationRequest.Builder(new ResponseType("code"), scope, clientId, callbackUrl)
                 .endpointURI(authUrl)
-                .state(new State())
+                .state(state)
                 .build()
                 .toURI();
     }
@@ -166,6 +171,13 @@ public class OpenIdProvider {
         AuthorizationResponse response = AuthorizationResponse.parse(
                 redirectUri, URLUtils.parseParameters(queryParameters));
 
+        var session = request.getSession();
+        String state = (String) session.getAttribute(STATE_KEY);
+        session.removeAttribute(STATE_KEY);
+        if (response.getState() == null || !response.getState().getValue().equals(state)) {
+            throw new GeneralSecurityException("Invalid OpenID state");
+        }
+
         if (!response.indicatesSuccess()) {
             throw new GeneralSecurityException(response.toErrorResponse().getErrorObject().getDescription());
         }
@@ -180,6 +192,10 @@ public class OpenIdProvider {
         BearerAccessToken bearerToken = tokens.getOIDCTokens().getBearerAccessToken();
 
         UserInfo userInfo = getUserInfo(bearerToken);
+        Object emailVerified = userInfo.getClaim(UserInfo.EMAIL_VERIFIED_CLAIM_NAME);
+        if (Boolean.FALSE.equals(emailVerified) || "false".equals(emailVerified)) {
+            throw new GeneralSecurityException("OpenID email is not verified");
+        }
 
         List<String> userGroups = userInfo.getStringListClaim(groupsClaimName);
         Boolean administrator = adminGroup != null && userGroups != null ? userGroups.contains(adminGroup) : null;
@@ -192,7 +208,7 @@ public class OpenIdProvider {
         User user = loginService.login(
                 userInfo.getEmailAddress(), userInfo.getName(), administrator).getUser();
 
-        SessionHelper.userLogin(actionLogger, request, user, null);
+        SessionHelper.userLogin(actionLogger, request, user, null, null);
 
         return baseUrl.resolve("?openid=success");
     }
